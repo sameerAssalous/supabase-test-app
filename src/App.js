@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 // ⚠️ REPLACE THESE WITH YOUR ACTUAL SUPABASE CREDENTIALS
@@ -52,83 +52,8 @@ function App() {
     setLogs(prev => [...prev, { message, type, timestamp }]);
   };
 
-  // Initialize connection
-  useEffect(() => {
-    let channelCleanup = null;
-
-    const initializeConnection = async () => {
-      try {
-        addLog('Initializing Supabase connection...', 'info');
-        setConnectionStatus('connecting');
-
-        if (!supabase) {
-          addLog('Supabase client not initialized', 'error');
-          setConnectionStatus('disconnected');
-          return;
-        }
-
-        // Try to get user info with the token in headers
-        addLog('Attempting authentication with token in headers...', 'info');
-        
-        const { data: { user: authUser }, error: userError } = await supabase.auth.getUser();
-        
-        if (userError) {
-          addLog(`Authentication failed: ${userError.message}`, 'error');
-          
-          // Try a simple test query to see if the token works
-          addLog('Testing token with a simple query...', 'info');
-          const { data: testData, error: testError } = await supabase
-            .from('file_operations')
-            .select('count')
-            .limit(1);
-          
-          if (testError) {
-            addLog(`Token test failed: ${testError.message}`, 'error');
-            setConnectionStatus('disconnected');
-            return;
-          } else {
-            addLog('Token test successful, proceeding without user info', 'success');
-            // Continue without user info
-            setConnectionStatus('connected');
-            await loadOperations();
-            channelCleanup = subscribeChannel();
-            return;
-          }
-        }
-
-        if (authUser) {
-          setUser(authUser);
-          addLog(`Authenticated as: ${authUser.email}`, 'success');
-          setConnectionStatus('connected');
-          
-          // Load existing operations
-          await loadOperations();
-          
-          // Subscribe to real-time updates
-          channelCleanup = subscribeChannel();
-        } else {
-          addLog('No user found in session', 'error');
-          setConnectionStatus('disconnected');
-        }
-
-      } catch (error) {
-        addLog(`Connection error: ${error.message}`, 'error');
-        setConnectionStatus('disconnected');
-      }
-    };
-
-    initializeConnection();
-
-    // Cleanup function for useEffect
-    return () => {
-      if (channelCleanup) {
-        channelCleanup();
-      }
-    };
-  }, []);
-
   // Load existing operations
-  const loadOperations = async () => {
+  const loadOperations = useCallback(async () => {
     try {
       addLog('Loading existing operations...', 'info');
       
@@ -153,9 +78,10 @@ function App() {
     } catch (error) {
       addLog(`Error loading operations: ${error.message}`, 'error');
     }
-  };
+  }, []);
+
   // Single channel for file_operations real-time subscription
-  const subscribeChannel = () => {
+  const subscribeChannel = useCallback(() => {
     addLog('Setting up single file_operations channel...', 'info');
     
     if (!supabase) {
@@ -240,7 +166,82 @@ function App() {
       addLog('Cleaning up file_operations channel...', 'info');
       channel.unsubscribe();
     };
-  };
+  }, []);
+
+  // Initialize connection
+  useEffect(() => {
+    let channelCleanup = null;
+
+    const initializeConnection = async () => {
+      try {
+        addLog('Initializing Supabase connection...', 'info');
+        setConnectionStatus('connecting');
+
+        if (!supabase) {
+          addLog('Supabase client not initialized', 'error');
+          setConnectionStatus('disconnected');
+          return;
+        }
+
+        // Try to get user info with the token in headers
+        addLog('Attempting authentication with token in headers...', 'info');
+        
+        const { data: { user: authUser }, error: userError } = await supabase.auth.getUser();
+        
+        if (userError) {
+          addLog(`Authentication failed: ${userError.message}`, 'error');
+          
+          // Try a simple test query to see if the token works
+          addLog('Testing token with a simple query...', 'info');
+          const { error: testError } = await supabase
+            .from('file_operations')
+            .select('count')
+            .limit(1);
+          
+          if (testError) {
+            addLog(`Token test failed: ${testError.message}`, 'error');
+            setConnectionStatus('disconnected');
+            return;
+          } else {
+            addLog('Token test successful, proceeding without user info', 'success');
+            // Continue without user info
+            setConnectionStatus('connected');
+            await loadOperations();
+            channelCleanup = subscribeChannel();
+            return;
+          }
+        }
+
+        if (authUser) {
+          setUser(authUser);
+          addLog(`Authenticated as: ${authUser.email}`, 'success');
+          setConnectionStatus('connected');
+          
+          // Load existing operations
+          await loadOperations();
+          
+          // Subscribe to real-time updates
+          channelCleanup = subscribeChannel();
+        } else {
+          addLog('No user found in session', 'error');
+          setConnectionStatus('disconnected');
+        }
+
+      } catch (error) {
+        addLog(`Connection error: ${error.message}`, 'error');
+        setConnectionStatus('disconnected');
+      }
+    };
+
+    initializeConnection();
+
+    // Cleanup function for useEffect
+    return () => {
+      if (channelCleanup) {
+        channelCleanup();
+      }
+    };
+  }, [loadOperations, subscribeChannel]);
   // Test function to check if real-time works with a simple table
   const testRealtimeWithSimpleTable = async () => {
     addLog('Testing real-time with a simple test table...', 'info');
@@ -274,7 +275,7 @@ function App() {
       }
 
       // Subscribe to the test table
-      const testSubscription = supabase
+      supabase
         .channel('test_realtime_table')
         .on(
           'postgres_changes',
@@ -336,7 +337,7 @@ function App() {
         }
       };
 
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('file_operations')
         .insert([testOperation])
         .select();
@@ -368,7 +369,7 @@ function App() {
       const operation = operations[0];
       addLog(`Testing update for operation: ${operation.id}`, 'info');
       
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('file_operations')
         .update({
           status: 'COMPLETED',
